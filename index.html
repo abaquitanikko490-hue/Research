@@ -75,6 +75,9 @@
             cursor: pointer;
             transition: transform 0.15s ease, background 0.2s ease;
             white-space: nowrap;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
         }
 
         button:hover {
@@ -111,12 +114,12 @@
             z-index: 10;
         }
 
-        /* Floating YouTube Music Player */
+        /* Floating Built-in Music Player */
         .music-widget {
             position: fixed;
             right: 18px;
             bottom: 18px;
-            width: 300px;
+            width: 260px;
             background: var(--glass);
             border: 1px solid var(--border);
             backdrop-filter: blur(14px);
@@ -154,41 +157,31 @@
             margin-top: 10px;
             display: flex;
             flex-direction: column;
+            gap: 10px;
+        }
+
+        .controls-row {
+            display: flex;
+            align-items: center;
             gap: 8px;
         }
 
-        .input-row {
-            display: flex;
-            gap: 6px;
-        }
-
-        .input-row input {
-            flex: 1;
-            min-width: 0;
-            border: 1px solid var(--border);
-            background: rgba(0, 0, 0, 0.16);
-            color: var(--text);
-            border-radius: 8px;
-            padding: 6px 9px;
+        .controls-row button {
+            padding: 6px 14px;
             font-size: 12px;
-            outline: none;
         }
 
-        body.day .input-row input {
-            background: rgba(255, 255, 255, 0.7);
+        .volume-row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 12px;
         }
 
-        .yt-frame {
-            width: 100%;
-            height: 155px;
-            border: none;
-            border-radius: 10px;
-            background: #000;
-            display: none;
-        }
-
-        .yt-frame.active {
-            display: block;
+        .volume-row input[type="range"] {
+            flex: 1;
+            accent-color: var(--accent);
+            cursor: pointer;
         }
 
         .music-note {
@@ -207,44 +200,36 @@
     </div>
 
     <canvas id="canvas"></canvas>
-    <div class="hint">I-click ang screen para panoorin ulit at simulan ang kanta.</div>
+    <div class="hint">I-click ang screen para panoorin ulit at simulan ang musika.</div>
 
-    <!-- YouTube Music Player -->
+    <!-- Built-in Ad-Free Music Box Player -->
     <div id="musicWidget" class="music-widget">
         <div class="music-header">
             <div class="music-title">
-                🎵 Mahal na Mahal
-                <div class="music-sub">Sam Concepcion (YouTube)</div>
+                🎵 Tulip Music Box
+                <div class="music-sub">Built-in • 100% Walang Ads</div>
             </div>
             <button id="toggleMusicBtn" type="button">Itago</button>
         </div>
 
         <div class="music-body">
-            <div class="input-row">
-                <input id="ytInput" type="text" placeholder="I-paste ang YouTube link o Video ID">
-                <button id="loadYtBtn" class="primary" type="button">Play</button>
+            <div class="controls-row">
+                <button id="playPauseBtn" class="primary" type="button">▶ Play</button>
             </div>
-            <iframe
-                id="ytFrame"
-                class="yt-frame"
-                allow="autoplay; encrypted-media; picture-in-picture"
-                allowfullscreen>
-            </iframe>
+
+            <div class="volume-row">
+                <span>🔉</span>
+                <input id="volumeSlider" type="range" min="0" max="1" step="0.05" value="0.5">
+                <span id="volumeLabel">50%</span>
+            </div>
+
             <div id="musicStatus" class="music-note">
-                Ilagay ang YouTube link o 11-character Video ID sa itaas, o i-set ang <code>DEFAULT_YOUTUBE_ID</code> sa code.
+                I-click ang screen o Play para simulan ang romantic melody.
             </div>
         </div>
     </div>
 
     <script>
-        // ============================================================
-        // ILAGAY DITO ANG 11-CHARACTER YOUTUBE VIDEO ID
-        // Halimbawa: kung ang link ay https://www.youtube.com/watch?v=ABC123def45
-        // ang ilalagay mo ay: const DEFAULT_YOUTUBE_ID = "ABC123def45";
-        // ============================================================
-        const DEFAULT_YOUTUBE_ID = "Z2Bb1xdZCRQ";
-        const STORAGE_KEY = "tulip_mahal_na_mahal_yt_id";
-
         const canvas = document.getElementById("canvas");
         const ctx = canvas.getContext("2d");
 
@@ -254,9 +239,9 @@
 
         const musicWidget = document.getElementById("musicWidget");
         const toggleMusicBtn = document.getElementById("toggleMusicBtn");
-        const ytInput = document.getElementById("ytInput");
-        const loadYtBtn = document.getElementById("loadYtBtn");
-        const ytFrame = document.getElementById("ytFrame");
+        const playPauseBtn = document.getElementById("playPauseBtn");
+        const volumeSlider = document.getElementById("volumeSlider");
+        const volumeLabel = document.getElementById("volumeLabel");
         const musicStatus = document.getElementById("musicStatus");
 
         let width = window.innerWidth;
@@ -264,25 +249,35 @@
         let soundEnabled = true;
         let isDay = false;
         let audioCtx = null;
+        let masterMusicGain = null;
         let unlocked = false;
+
+        let isMusicPlaying = false;
+        let melodyTimer = null;
+        let noteIndex = 0;
 
         let miniTulips = [];
         let sparkles = [];
         let bokeh = [];
         let startTime = performance.now();
-        let activeVideoId = "";
 
-        // ---- Web Audio Pop Sound ----
+        // ---- Web Audio Setup ----
         function ensureAudio() {
             if (!audioCtx) {
                 const AudioCtx = window.AudioContext || window.webkitAudioContext;
-                if (AudioCtx) audioCtx = new AudioCtx();
+                if (AudioCtx) {
+                    audioCtx = new AudioCtx();
+                    masterMusicGain = audioCtx.createGain();
+                    masterMusicGain.gain.value = parseFloat(volumeSlider.value);
+                    masterMusicGain.connect(audioCtx.destination);
+                }
             }
             if (audioCtx && audioCtx.state === "suspended") {
                 audioCtx.resume().catch(() => {});
             }
         }
 
+        // Soft pop effect when mini tulips snap in
         function playPop(pitch = 1) {
             if (!soundEnabled || !audioCtx || audioCtx.state !== "running") return;
             const now = audioCtx.currentTime;
@@ -292,7 +287,7 @@
             osc.frequency.setValueAtTime(320 * pitch, now);
             osc.frequency.exponentialRampToValueAtTime(680 * pitch, now + 0.045);
 
-            gain.gain.setValueAtTime(0.035, now);
+            gain.gain.setValueAtTime(0.03, now);
             gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.08);
 
             osc.connect(gain);
@@ -301,57 +296,86 @@
             osc.stop(now + 0.085);
         }
 
-        // ---- YouTube Helper ----
-        function extractYouTubeId(input) {
-            const trimmed = (input || "").trim();
-            if (!trimmed) return "";
-            if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) return trimmed;
-            try {
-                const url = new URL(trimmed);
-                if (url.hostname.includes("youtu.be")) {
-                    const id = url.pathname.replace("/", "").slice(0, 11);
-                    return /^[a-zA-Z0-9_-]{11}$/.test(id) ? id : "";
-                }
-                const v = url.searchParams.get("v");
-                if (v && /^[a-zA-Z0-9_-]{11}$/.test(v)) return v;
-                const parts = url.pathname.split("/").filter(Boolean);
-                const last = parts[parts.length - 1];
-                if (last && /^[a-zA-Z0-9_-]{11}$/.test(last)) return last;
-            } catch (e) {
-                return "";
-            }
-            return "";
+        // ---- Built-in Romantic Music Box Melody (Frequencies in Hz) ----
+        // Progression: Cmaj7 - Am7 - Fmaj7 - G
+        const melodyNotes = [
+            // Bar 1 (Cmaj7)
+            { freq: 261.63, dur: 0.45 }, { freq: 329.63, dur: 0.45 }, { freq: 392.00, dur: 0.45 }, { freq: 493.88, dur: 0.90 },
+            { freq: 523.25, dur: 0.45 }, { freq: 493.88, dur: 0.45 }, { freq: 392.00, dur: 0.90 },
+            // Bar 2 (Am7)
+            { freq: 220.00, dur: 0.45 }, { freq: 261.63, dur: 0.45 }, { freq: 329.63, dur: 0.45 }, { freq: 392.00, dur: 0.90 },
+            { freq: 440.00, dur: 0.45 }, { freq: 392.00, dur: 0.45 }, { freq: 329.63, dur: 0.90 },
+            // Bar 3 (Fmaj7)
+            { freq: 174.61, dur: 0.45 }, { freq: 261.63, dur: 0.45 }, { freq: 329.63, dur: 0.45 }, { freq: 392.00, dur: 0.90 },
+            { freq: 440.00, dur: 0.45 }, { freq: 392.00, dur: 0.45 }, { freq: 329.63, dur: 0.90 },
+            // Bar 4 (G -> C)
+            { freq: 196.00, dur: 0.45 }, { freq: 246.94, dur: 0.45 }, { freq: 293.66, dur: 0.45 }, { freq: 392.00, dur: 0.90 },
+            { freq: 329.63, dur: 0.45 }, { freq: 293.66, dur: 0.45 }, { freq: 261.63, dur: 1.20 }
+        ];
+
+        function playMusicNote(freq, dur) {
+            if (!audioCtx || !masterMusicGain) return;
+            const now = audioCtx.currentTime;
+
+            const osc = audioCtx.createOscillator();
+            const overtone = audioCtx.createOscillator();
+            const noteGain = audioCtx.createGain();
+
+            osc.type = "sine";
+            osc.frequency.setValueAtTime(freq, now);
+
+            overtone.type = "triangle";
+            overtone.frequency.setValueAtTime(freq * 2, now);
+
+            const overtoneGain = audioCtx.createGain();
+            overtoneGain.gain.setValueAtTime(0.08, now);
+
+            noteGain.gain.setValueAtTime(0.0001, now);
+            noteGain.gain.linearRampToValueAtTime(0.28, now + 0.03);
+            noteGain.gain.exponentialRampToValueAtTime(0.0001, now + dur * 2.1);
+
+            osc.connect(noteGain);
+            overtone.connect(overtoneGain);
+            overtoneGain.connect(noteGain);
+            noteGain.connect(masterMusicGain);
+
+            osc.start(now);
+            overtone.start(now);
+            osc.stop(now + dur * 2.2);
+            overtone.stop(now + dur * 2.2);
         }
 
-        function loadYouTube(videoId, autoplay = true) {
-            if (!videoId) return;
-            activeVideoId = videoId;
-            ytInput.value = videoId;
-            localStorage.setItem(STORAGE_KEY, videoId);
-            const ap = autoplay ? 1 : 0;
-            ytFrame.src = `https://www.youtube.com/embed/${videoId}?autoplay=${ap}&loop=1&playlist=${videoId}&enablejsapi=1&rel=0`;
-            ytFrame.classList.add("active");
-            musicStatus.textContent = "Nagpe-play / naka-ready na ang kanta (naka-save sa browser).";
+        function scheduleNextNote() {
+            if (!isMusicPlaying) return;
+            const note = melodyNotes[noteIndex];
+            playMusicNote(note.freq, note.dur);
+            noteIndex = (noteIndex + 1) % melodyNotes.length;
+            melodyTimer = setTimeout(scheduleNextNote, note.dur * 1000);
         }
 
-        function initMusic() {
-            const saved = localStorage.getItem(STORAGE_KEY) || "";
-            const initialId = extractYouTubeId(DEFAULT_YOUTUBE_ID) || extractYouTubeId(saved);
-            if (initialId) {
-                loadYouTube(initialId, true);
+        function startMusic() {
+            ensureAudio();
+            if (isMusicPlaying) return;
+            isMusicPlaying = true;
+            playPauseBtn.textContent = "⏸ Pause";
+            musicStatus.textContent = "Nagpe-play na (100% Walang ads).";
+            scheduleNextNote();
+        }
+
+        function pauseMusic() {
+            isMusicPlaying = false;
+            if (melodyTimer) {
+                clearTimeout(melodyTimer);
+                melodyTimer = null;
             }
+            playPauseBtn.textContent = "▶ Play";
+            musicStatus.textContent = "Naka-pause ang musika.";
         }
 
         function unlockAudioOnFirstTap() {
             if (unlocked) return;
             unlocked = true;
-            ensureAudio();
-            if (activeVideoId) {
-                ytFrame.contentWindow?.postMessage(
-                    JSON.stringify({ event: "command", func: "playVideo", args: [] }),
-                    "*"
-                );
-            }
+            startMusic();
         }
 
         // ---- Bokeh Background ----
@@ -434,7 +458,7 @@
 
             const imgData = octx.getImageData(0, 0, size, size).data;
             const scale = Math.min(width, height) * 0.74;
-            const step = 2; // spacing
+            const step = 2;
             const offsetX = width / 2 - scale / 2;
             const offsetY = height / 2 - scale / 2 + 8;
 
@@ -465,7 +489,6 @@
                 }
             }
 
-            // Sort from bottom to top so it builds upward
             cells.sort((a, b) => b.yNorm - a.yNorm || (Math.random() - 0.5));
 
             const miniSize = Math.max(8, (step / size) * scale * 0.92);
@@ -493,7 +516,6 @@
             ctx.rotate(sway);
             ctx.scale(scaleAnim, scaleAnim);
 
-            // Mini stem
             ctx.strokeStyle = tulip.isPetal ? "#15803d" : tulip.dark;
             ctx.lineWidth = Math.max(1.2, s * 0.14);
             ctx.lineCap = "round";
@@ -502,14 +524,12 @@
             ctx.lineTo(0, s * 0.52);
             ctx.stroke();
 
-            // Mini leaves
             ctx.fillStyle = tulip.isPetal ? "#22c55e" : tulip.light;
             ctx.beginPath();
             ctx.ellipse(-s * 0.16, s * 0.36, s * 0.14, s * 0.06, -0.6, 0, Math.PI * 2);
             ctx.ellipse(s * 0.16, s * 0.36, s * 0.14, s * 0.06, 0.6, 0, Math.PI * 2);
             ctx.fill();
 
-            // Mini tulip head (3 petals)
             const hw = s * 0.30;
             const hh = s * 0.48;
 
@@ -524,7 +544,6 @@
             ctx.bezierCurveTo(hw * 0.9, -hh * 0.7, hw * 1.1, s * 0.08, 0, s * 0.16);
             ctx.fill();
 
-            // Highlight dot
             ctx.fillStyle = tulip.light;
             ctx.beginPath();
             ctx.arc(-hw * 0.25, -hh * 0.22, Math.max(1, s * 0.07), 0, Math.PI * 2);
@@ -566,10 +585,9 @@
             buildMosaic();
         }
 
-       function animate(now) {
+        function animate(now) {
             ctx.clearRect(0, 0, width, height);
 
-            // Draw bokeh
             bokeh.forEach((b) => {
                 b.x += b.vx;
                 b.y += b.vy;
@@ -605,7 +623,6 @@
                 }
             });
 
-            // Sparkles
             for (let i = sparkles.length - 1; i >= 0; i--) {
                 const s = sparkles[i];
                 s.x += s.vx;
@@ -638,7 +655,7 @@
         });
 
         soundBtn.addEventListener("click", () => {
-            unlockAudioOnFirstTap();
+            ensureAudio();
             soundEnabled = !soundEnabled;
             soundBtn.textContent = soundEnabled ? "🔊 Tunog: On" : "🔇 Tunog: Off";
         });
@@ -654,23 +671,29 @@
             toggleMusicBtn.textContent = musicWidget.classList.contains("collapsed") ? "Music" : "Itago";
         });
 
-        loadYtBtn.addEventListener("click", () => {
-            unlockAudioOnFirstTap();
-            const id = extractYouTubeId(ytInput.value);
-            if (!id) {
-                musicStatus.textContent = "Hindi valid ang YouTube link o Video ID. Subukan ulit.";
-                return;
+        playPauseBtn.addEventListener("click", () => {
+            unlocked = true;
+            if (isMusicPlaying) {
+                pauseMusic();
+            } else {
+                startMusic();
             }
-            loadYouTube(id, true);
+        });
+
+        volumeSlider.addEventListener("input", () => {
+            const val = parseFloat(volumeSlider.value);
+            if (masterMusicGain) {
+                masterMusicGain.gain.value = val;
+            }
+            volumeLabel.textContent = `${Math.round(val * 100)}%`;
         });
 
         window.addEventListener("pointerdown", unlockAudioOnFirstTap, { once: true });
         window.addEventListener("resize", resize);
 
-        initMusic();
         resize();
         requestAnimationFrame(animate);
     </script>
 </body>
 </html>
-    
+             
